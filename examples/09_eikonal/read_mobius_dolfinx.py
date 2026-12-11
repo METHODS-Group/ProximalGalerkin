@@ -73,7 +73,13 @@ def read_mobius_strip(filename: Path):
         dolfinx.mesh.GhostMode.shared_facet
     )
     ufl_domain = ufl.Mesh(
-        basix.ufl.element("Lagrange", "quadrilateral", order, shape=(3,))
+        basix.ufl.element(
+            "Lagrange",
+            "quadrilateral",
+            order,
+            shape=(3,),
+            lagrange_variant=basix.LagrangeVariant.equispaced,
+        )
     )
     mesh = dolfinx.mesh.create_mesh(
         MPI.COMM_WORLD,
