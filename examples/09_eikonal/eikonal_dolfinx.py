@@ -49,13 +49,24 @@ phi = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1))
 w0 = dolfinx.fem.Function(V)
 u0, psi0 = ufl.split(w0)
 
-F = ufl.inner(ufl.div(psi), v) * dx
-F -= ufl.inner(ufl.div(psi0), v) * dx
+# Gradient form of the subproblem (no integration by parts), with u in H^1_0:
+#   (Z(psi), tau) - (grad u, tau) = 0,  (psi - psi0, grad v) = alpha (f, v).
+# psi and tau are ambient vector fields, not tangent to the surface. The
+# integrated-by-parts form with (u, div tau) and (div psi, v) would pick up the
+# curvature term kappa (tau . n) and solve |grad u|^2 + kappa^2 u^2 <= 1 instead.
+F = -ufl.inner(psi - psi0, ufl.grad(v)) * dx
 F += alpha * ufl.inner(f, v) * dx
 
 non_lin_term = 1 / (ufl.sqrt(1 + ufl.dot(psi, psi)))
-F += ufl.inner(u, ufl.div(tau)) * dx
+F -= ufl.inner(ufl.grad(u), tau) * dx
 F += phi * non_lin_term * ufl.dot(psi, tau) * dx
+
+mesh.topology.create_connectivity(mesh.topology.dim - 1, mesh.topology.dim)
+boundary_facets = dolfinx.mesh.exterior_facet_indices(mesh.topology)
+boundary_dofs = dolfinx.fem.locate_dofs_topological(
+    V.sub(0), mesh.topology.dim - 1, boundary_facets
+)
+bcs = [dolfinx.fem.dirichletbc(uD, boundary_dofs, V.sub(0))]
 
 
 J = ufl.derivative(F, w)
@@ -76,7 +87,7 @@ sp = {
     "pc_type": "lu",
 }
 problem = NonlinearProblem(
-    F, u=w, bcs=[], J=J, petsc_options=sp, petsc_options_prefix="snes_"
+    F, u=w, bcs=bcs, J=J, petsc_options=sp, petsc_options_prefix="snes_"
 )
 
 
