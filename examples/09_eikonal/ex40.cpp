@@ -40,14 +40,22 @@
 //
 //              defined by the nonlinear saddle-point problems
 //
-//               Find 𝜓ₖ ∈ H(div,Ω) and 𝑢ₖ ∈ L²(Ω) such that
-//               ( (∇R)⁻¹(𝜓ₖ) , τ ) + ( 𝑢ₖ , ∇⋅τ ) = 0                     ∀ τ ∈ H(div,Ω)
-//               ( ∇⋅𝜓ₖ , v )                     = ( ∇⋅𝜓ₖ₋₁ - αₖ , v )    ∀ v ∈ L²(Ω)
+//               Find 𝜓ₖ ∈ L²(Ω)ⁿ and 𝑢ₖ ∈ H¹₀(Ω) such that
+//               ( (∇R)⁻¹(𝜓ₖ) , τ ) - ( ∇𝑢ₖ , τ ) = 0                      ∀ τ ∈ L²(Ω)ⁿ
+//               ( 𝜓ₖ , ∇v )                     = ( 𝜓ₖ₋₁ , ∇v ) + αₖ ( 1 , v )   ∀ v ∈ H¹₀(Ω)
 //
 //              where (∇R)⁻¹(𝜓) = 𝜓 / ( 1 + |𝜓|² )^{1/2} and αₖ = α₀rᵏ, where r ≥ 1
 //              is a prescribed growth rate. (r = 1 is the most stable.) The
 //              saddle-point problems are solved using a damped quasi-Newton method
 //              with a tunable regularization parameter 0 ≤ ϵ << 1.
+//
+//              On a surface Ω ⊂ R³ (here, the Möbius strip), ∇ is the surface
+//              gradient and 𝜓ₖ, τ are ambient vector fields in the continuous
+//              Taylor–Hood space [H¹]³, which are not tangent to Ω. We therefore use
+//              the form above, without integration by parts. The integrated-by-parts
+//              form with ( 𝑢ₖ , ∇⋅τ ) and ( ∇⋅𝜓ₖ , v ) is not equivalent for such fields:
+//              the surface divergence of the normal part of τ is κ τ⋅n, where
+//              κ = ∇⋅n is the curvature, so that form solves |∇𝑢|² + κ²𝑢² ≤ 1 instead.
 //
 //              [1] Keith, B. and Surowiec, T. (2024) Proximal Galerkin: A structure-
 //                  preserving finite element method for pointwise bound constraints.
@@ -90,6 +98,19 @@ public:
 
     void Eval(DenseMatrix &K, ElementTransformation &T,
               const IntegrationPoint &ip) override;
+};
+
+// Mixed integrator for ( ∇u , τ ), with u in a scalar H¹ space (trial) and τ in a
+// vector H¹ space with SpaceDimension() components (test). Unlike
+// GradientIntegrator, it also works on surfaces in R³, where ∇ is the surface
+// gradient.
+class SurfaceGradientIntegrator : public BilinearFormIntegrator
+{
+public:
+    void AssembleElementMatrix2(const FiniteElement &trial_fe,
+                                const FiniteElement &test_fe,
+                                ElementTransformation &Trans,
+                                DenseMatrix &elmat) override;
 };
 
 int main(int argc, char *argv[])
@@ -212,9 +233,6 @@ int main(int argc, char *argv[])
     IsomorphismCoefficient Z(sdim, psi_gf);
     DIsomorphismCoefficient DZ(sdim, psi_gf, eps);
     ScalarVectorProductCoefficient neg_Z(-1.0, Z);
-    DivergenceGridFunctionCoefficient div_psi_cf(&psi_gf);
-    DivergenceGridFunctionCoefficient div_psi_old_cf(&psi_old_gf);
-    SumCoefficient psi_old_minus_psi(div_psi_old_cf, div_psi_cf, 1.0, -1.0);
 
     // 10. Assemble constant matrices/vectors to avoid reassembly in the loop.
     LinearForm b0, b1;
@@ -223,17 +241,36 @@ int main(int argc, char *argv[])
 
     b0.AddDomainIntegrator(new VectorDomainLFIntegrator(neg_Z));
     b1.AddDomainIntegrator(new DomainLFIntegrator(neg_alpha_cf));
-    b1.AddDomainIntegrator(new DomainLFIntegrator(psi_old_minus_psi));
 
     BilinearForm a00(&Hdivfes);
     a00.AddDomainIntegrator(new VectorMassIntegrator(DZ));
 
-    MixedBilinearForm a10(&Hdivfes, &L2fes);
-    a10.AddDomainIntegrator(new VectorDivergenceIntegrator());
-    a10.Assemble();
-    a10.Finalize();
-    SparseMatrix &A10 = a10.SpMat();
-    SparseMatrix *A01 = Transpose(A10);
+    // 𝑢 = 0 on ∂Ω is now an essential boundary condition.
+    Array<int> ess_bdr(mesh.bdr_attributes.Max());
+    ess_bdr = 1;
+    Array<int> ess_tdof_list, ess_dof_marker;
+    L2fes.GetEssentialTrueDofs(ess_bdr, ess_tdof_list);
+    L2fes.GetEssentialVDofs(ess_bdr, ess_dof_marker);
+
+    // A01 = -( ∇𝑢 , τ ) and A10 = A01ᵀ = -( 𝜓 , ∇v ), with the boundary
+    // columns/rows of 𝑢 removed. A11 is the identity on the boundary dofs.
+    MixedBilinearForm a01(&L2fes, &Hdivfes);
+    a01.AddDomainIntegrator(new SurfaceGradientIntegrator());
+    a01.Assemble();
+    a01.Finalize();
+    SparseMatrix &A01 = a01.SpMat();
+    A01 *= -1.0;
+    A01.EliminateCols(ess_dof_marker);
+    SparseMatrix *A10 = Transpose(A01);
+
+    SparseMatrix A11(L2fes.GetVSize());
+    for (int i : ess_tdof_list)
+    {
+        A11.Set(i, i, 1.0);
+    }
+    A11.Finalize();
+
+    GridFunction psi_minus_psi_old(&Hdivfes);
 
     // 11. Iterate.
     int k;
@@ -253,6 +290,11 @@ int main(int argc, char *argv[])
 
             b0.Assemble();
             b1.Assemble();
+            // b1 = -αₖ ( 1 , v ) + ( 𝜓 - 𝜓ₖ₋₁ , ∇v ), and 0 on the boundary.
+            psi_minus_psi_old = psi_gf;
+            psi_minus_psi_old -= psi_old_gf;
+            A10->AddMult(psi_minus_psi_old, b1, -1.0);
+            b1.SetSubVector(ess_tdof_list, 0.0);
 
             a00.Assemble(false);
             a00.Finalize(false);
@@ -262,7 +304,9 @@ int main(int argc, char *argv[])
             Vector A00_diag(a00.Height());
             A00.GetDiag(A00_diag);
             A00_diag.Reciprocal();
-            SparseMatrix *S = Mult_AtDA(*A01, A00_diag);
+            SparseMatrix *S0 = Mult_AtDA(A01, A00_diag);
+            SparseMatrix *S = Add(*S0, A11);
+            delete S0;
 
             BlockDiagonalPreconditioner prec(offsets);
             prec.SetDiagonalBlock(0, new DSmoother(A00));
@@ -275,8 +319,9 @@ int main(int argc, char *argv[])
 
             BlockOperator A(offsets);
             A.SetBlock(0, 0, &A00);
-            A.SetBlock(1, 0, &A10);
-            A.SetBlock(0, 1, A01);
+            A.SetBlock(1, 0, A10);
+            A.SetBlock(0, 1, &A01);
+            A.SetBlock(1, 1, &A11);
 
             MINRES(A, prec, rhs, x, 0, 20000, 1e-12);
             delete S;
@@ -329,7 +374,7 @@ int main(int argc, char *argv[])
               << "\n Total dofs:       " << Hdivfes.GetTrueVSize() + L2fes.GetTrueVSize()
               << endl;
 
-    delete A01;
+    delete A10;
     return 0;
 }
 
@@ -365,6 +410,49 @@ void DIsomorphismCoefficient::Eval(DenseMatrix &K, ElementTransformation &T,
         for (int j = 0; j < height; j++)
         {
             K(i, j) -= psi_vals(i) * psi_vals(j) * pow(phi, 3);
+        }
+    }
+}
+
+void SurfaceGradientIntegrator::AssembleElementMatrix2(
+    const FiniteElement &trial_fe, const FiniteElement &test_fe,
+    ElementTransformation &Trans, DenseMatrix &elmat)
+{
+    const int sdim = Trans.GetSpaceDim();
+    const int trial_dof = trial_fe.GetDof();
+    const int test_dof = test_fe.GetDof();
+
+    DenseMatrix dshape(trial_dof, sdim);
+    Vector shape(test_dof);
+    elmat.SetSize(sdim * test_dof, trial_dof);
+    elmat = 0.0;
+
+    const IntegrationRule *ir = IntRule;
+    if (ir == NULL)
+    {
+        const int order = Trans.OrderGrad(&trial_fe) + test_fe.GetOrder() +
+                          Trans.OrderJ();
+        ir = &IntRules.Get(trial_fe.GetGeomType(), order);
+    }
+
+    for (int q = 0; q < ir->GetNPoints(); q++)
+    {
+        const IntegrationPoint &ip = ir->IntPoint(q);
+        Trans.SetIntPoint(&ip);
+        // On a surface, CalcPhysDShape uses the pseudo-inverse of the
+        // Jacobian, so dshape holds the (tangent) surface gradients.
+        trial_fe.CalcPhysDShape(Trans, dshape);
+        test_fe.CalcPhysShape(Trans, shape);
+        const real_t w = ip.weight * Trans.Weight();
+        for (int d = 0; d < sdim; d++)
+        {
+            for (int j = 0; j < test_dof; j++)
+            {
+                for (int i = 0; i < trial_dof; i++)
+                {
+                    elmat(d * test_dof + j, i) += w * shape(j) * dshape(i, d);
+                }
+            }
         }
     }
 }
