@@ -51,11 +51,7 @@
 //
 //              On a surface Ω ⊂ R³ (here, the Möbius strip), ∇ is the surface
 //              gradient and 𝜓ₖ, τ are ambient vector fields in the continuous
-//              Taylor–Hood space [H¹]³, which are not tangent to Ω. We therefore use
-//              the form above, without integration by parts. The integrated-by-parts
-//              form with ( 𝑢ₖ , ∇⋅τ ) and ( ∇⋅𝜓ₖ , v ) is not equivalent for such fields:
-//              the surface divergence of the normal part of τ is κ τ⋅n, where
-//              κ = ∇⋅n is the curvature, so that form solves |∇𝑢|² + κ²𝑢² ≤ 1 instead.
+//              Taylor–Hood space [H¹]³.
 //
 //              [1] Keith, B. and Surowiec, T. (2024) Proximal Galerkin: A structure-
 //                  preserving finite element method for pointwise bound constraints.
@@ -233,6 +229,9 @@ int main(int argc, char *argv[])
     IsomorphismCoefficient Z(sdim, psi_gf);
     DIsomorphismCoefficient DZ(sdim, psi_gf, eps);
     ScalarVectorProductCoefficient neg_Z(-1.0, Z);
+    VectorGridFunctionCoefficient psi_cf(&psi_gf);
+    VectorGridFunctionCoefficient psi_old_cf(&psi_old_gf);
+    VectorSumCoefficient psi_minus_psi_old(psi_cf, psi_old_cf, 1.0, -1.0);
 
     // 10. Assemble constant matrices/vectors to avoid reassembly in the loop.
     LinearForm b0, b1;
@@ -241,6 +240,7 @@ int main(int argc, char *argv[])
 
     b0.AddDomainIntegrator(new VectorDomainLFIntegrator(neg_Z));
     b1.AddDomainIntegrator(new DomainLFIntegrator(neg_alpha_cf));
+    b1.AddDomainIntegrator(new DomainLFGradIntegrator(psi_minus_psi_old));
 
     BilinearForm a00(&Hdivfes);
     a00.AddDomainIntegrator(new VectorMassIntegrator(DZ));
@@ -270,8 +270,6 @@ int main(int argc, char *argv[])
     }
     A11.Finalize();
 
-    GridFunction psi_minus_psi_old(&Hdivfes);
-
     // 11. Iterate.
     int k;
     int total_iterations = 0;
@@ -290,10 +288,6 @@ int main(int argc, char *argv[])
 
             b0.Assemble();
             b1.Assemble();
-            // b1 = -αₖ ( 1 , v ) + ( 𝜓 - 𝜓ₖ₋₁ , ∇v ), and 0 on the boundary.
-            psi_minus_psi_old = psi_gf;
-            psi_minus_psi_old -= psi_old_gf;
-            A10->AddMult(psi_minus_psi_old, b1, -1.0);
             b1.SetSubVector(ess_tdof_list, 0.0);
 
             a00.Assemble(false);

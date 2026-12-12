@@ -49,11 +49,8 @@ phi = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1))
 w0 = dolfinx.fem.Function(V)
 u0, psi0 = ufl.split(w0)
 
-# Gradient form of the subproblem (no integration by parts), with u in H^1_0:
+# Gradient form of the subproblem, with u in H^1_0:
 #   (Z(psi), tau) - (grad u, tau) = 0,  (psi - psi0, grad v) = alpha (f, v).
-# psi and tau are ambient vector fields, not tangent to the surface. The
-# integrated-by-parts form with (u, div tau) and (div psi, v) would pick up the
-# curvature term kappa (tau . n) and solve |grad u|^2 + kappa^2 u^2 <= 1 instead.
 F = -ufl.inner(psi - psi0, ufl.grad(v)) * dx
 F += alpha * ufl.inner(f, v) * dx
 
