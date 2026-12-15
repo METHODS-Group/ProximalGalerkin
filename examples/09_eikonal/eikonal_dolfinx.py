@@ -188,3 +188,18 @@ print(
     f"Num LVPP iterations {i}, Total number of newton iterations {sum(newton_iterations)}"
 )
 print(f"{min(newton_iterations)=} and {max(newton_iterations)=}")
+
+# The Möbius strip x(theta, s) = ((1 + s cos(theta/2)) cos(theta),
+# (1 + s cos(theta/2)) sin(theta), s sin(theta/2)), s in [-1/2, 1/2], has the metric
+# E dtheta^2 + ds^2, so the solution (the geodesic distance to the boundary) is 1/2 - |s|.
+# |s| is independent of the branch of theta, as theta -> theta + 2 pi maps s to -s.
+x = ufl.SpatialCoordinate(mesh)
+r = ufl.sqrt(x[0] ** 2 + x[1] ** 2)
+theta = ufl.atan2(x[1], x[0])
+s = (r - 1) * ufl.cos(theta / 2) + x[2] * ufl.sin(theta / 2)
+u_exact = 0.5 - abs(s)
+# Higher quadrature degree, as the exact solution has a kink at the centerline (s=0)
+dx_err = ufl.Measure("dx", domain=mesh, metadata={"quadrature_degree": 8})
+error_form = dolfinx.fem.form((u - u_exact) ** 2 * dx_err)
+L2_error = np.sqrt(mesh.comm.allreduce(dolfinx.fem.assemble_scalar(error_form), op=MPI.SUM))
+print(f"L2-error to the exact distance to the boundary: {L2_error:.5e}")
