@@ -38,6 +38,17 @@ def remove_duplicates(points, tol=1e2 * eps, num_batches: int = 10):
     return points[new_point_indices], point_map
 
 
+def _ghost_mode_kwargs(ghost_mode: dolfinx.mesh.GhostMode) -> dict:
+    """Keyword arguments for `dolfinx.mesh.create_mesh` that set the ghost mode.
+
+    DOLFINx < 0.12 takes a cell partitioner created with the ghost mode, while
+    DOLFINx >= 0.12 takes the ghost mode directly (and uses the default partitioner).
+    """
+    if hasattr(dolfinx.cpp.mesh, "create_cell_partitioner"):  # DOLFINx < 0.12
+        return {"partitioner": dolfinx.cpp.mesh.create_cell_partitioner(ghost_mode)}
+    return {"ghost_mode": ghost_mode}
+
+
 def read_mobius_strip(filename: Path):
     if MPI.COMM_WORLD.rank == 0:
         in_mesh = meshio.read(filename)
@@ -69,18 +80,21 @@ def read_mobius_strip(filename: Path):
     if MPI.COMM_WORLD.rank != 0:
         dx_cells = np.empty((0, (order + 1) ** 2), dtype=np.int32)
         unique_points = np.empty((0, 3), dtype=np.float64)
-    partitioner = dolfinx.cpp.mesh.create_cell_partitioner(
-        dolfinx.mesh.GhostMode.shared_facet
-    )
     ufl_domain = ufl.Mesh(
-        basix.ufl.element("Lagrange", "quadrilateral", order, shape=(3,))
+        basix.ufl.element(
+            "Lagrange",
+            "quadrilateral",
+            order,
+            shape=(3,),
+            lagrange_variant=basix.LagrangeVariant.equispaced,
+        )
     )
     mesh = dolfinx.mesh.create_mesh(
         MPI.COMM_WORLD,
         cells=dx_cells,
         x=unique_points,
         e=ufl_domain,
-        partitioner=partitioner,
+        **_ghost_mode_kwargs(dolfinx.mesh.GhostMode.shared_facet),
     )
     return mesh
 

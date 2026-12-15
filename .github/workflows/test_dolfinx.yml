@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        platform: ["ubuntu-24.04", "ubuntu-24.04-arm"]
+        platform: ["ubuntu-26.04", "ubuntu-26.04-arm"]
         container:
           [
             "ghcr.io/fenics/dolfinx/dolfinx:stable",
@@ -25,12 +25,12 @@ jobs:
           ]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install package
         id: install
         run: |
-          python3 -m pip install -e .[obstacle,signorini,eikonal,monge_ampere]
+          python3 -m pip install -e .[obstacle,signorini,eikonal,monge_ampere] --no-build-isolation
 
       - name: Run example 2
         working-directory: ./examples/02_signorini
@@ -91,14 +91,14 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        platform: ["ubuntu-24.04", "ubuntu-24.04-arm"]
+        platform: ["ubuntu-26.04", "ubuntu-26.04-arm"]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install package
         run: |
-          python3 -m pip install -e .[obstacle]
+          python3 -m pip install -e .[obstacle] --no-build-isolation
 
       - name: Run example 1
         working-directory: ./examples/01_obstacle_problem
