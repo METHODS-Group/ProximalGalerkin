@@ -1,39 +1,46 @@
-FROM ubuntu:24.04
-ARG HYPRE_VERSION=2.32.0
-ARG METIS_VERSION=4.0.3
-ARG MFEM_BRANCH=v4.8
-
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get -qq update && \
-    apt-get -y install wget git cmake build-essential mpich libmpich-dev && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+# syntax=docker/dockerfile:1
+# MFEM (parallel) with hypre and metis, installed in /root/LVPP.
+# Build with `docker buildx bake mfem` (the `base` context is provided by bake).
+#
+# Each version ARG is declared right before it is first used: a changed ARG
+# invalidates the cache of every RUN that follows its declaration.
+FROM base AS mfem
+# Number of parallel build jobs (set through docker-bake.hcl / BUILD_NP)
+ARG BUILD_NP=4
 
 WORKDIR /root/LVPP
 
-# Buld hypre
-RUN wget https://github.com/hypre-space/hypre/archive/refs/tags/v${HYPRE_VERSION}.tar.gz
-RUN tar -xvf v${HYPRE_VERSION}.tar.gz
-
-RUN cd hypre-${HYPRE_VERSION}/src/ && \
+# Build hypre
+ARG HYPRE_VERSION=3.2.1
+RUN wget https://github.com/hypre-space/hypre/archive/refs/tags/v${HYPRE_VERSION}.tar.gz && \
+    tar -xf v${HYPRE_VERSION}.tar.gz && \
+    rm v${HYPRE_VERSION}.tar.gz && \
+    cd hypre-${HYPRE_VERSION}/src/ && \
     ./configure --disable-fortran && \
-    make -j 2 && \
+    make -j${BUILD_NP} && \
     cd ../.. && \
     ln -s hypre-${HYPRE_VERSION} hypre
 
-# Build metis
-RUN wget https://github.com/mfem/tpls/raw/gh-pages/metis-${METIS_VERSION}.tar.gz
-RUN ls
-RUN tar -xvf metis-${METIS_VERSION}.tar.gz
-RUN cd metis-${METIS_VERSION} && \
-    make OPTFLAGS=-Wno-error=implicit-function-declaration && \
+# Build metis 5 (see MFEM's INSTALL). The CMake policy minimum is needed as
+# metis 5.1.0 requires CMake 2.8, which CMake >= 4 refuses by default.
+ARG METIS_VERSION=5.1.0
+RUN wget https://github.com/mfem/tpls/raw/gh-pages/metis-${METIS_VERSION}.tar.gz && \
+    tar -xf metis-${METIS_VERSION}.tar.gz && \
+    rm metis-${METIS_VERSION}.tar.gz && \
+    cd metis-${METIS_VERSION} && \
+    export CMAKE_POLICY_VERSION_MINIMUM=3.5 && \
+    make BUILDDIR=lib config && \
+    make BUILDDIR=lib -j${BUILD_NP} && \
+    cp lib/libmetis/libmetis.a lib && \
     cd .. && \
-    ln -s metis-4.0.3 metis-4.0
+    ln -s metis-${METIS_VERSION} metis-4.0
 
-# Build mfem
-RUN git clone --branch=${MFEM_BRANCH} --single-branch https://github.com/mfem/mfem.git
-RUN cd mfem && \
-    make parallel -j 2
+# Build mfem (METIS_DIR defaults to ../metis-4.0, linked to metis 5 above)
+ARG MFEM_BRANCH=v4.10
+RUN git clone --branch=${MFEM_BRANCH} --single-branch https://github.com/mfem/mfem.git && \
+    cd mfem && \
+    make parallel MFEM_USE_METIS_5=YES -j${BUILD_NP}
 
 WORKDIR /root/LVPP/mfem/examples
 ADD ./examples/09_eikonal/ex40.cpp ex40_taylor_hood.cpp
+ADD ./examples/09_eikonal/convert_mesh.cpp convert_mesh.cpp

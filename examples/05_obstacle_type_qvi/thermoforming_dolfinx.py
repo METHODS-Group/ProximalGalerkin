@@ -2,7 +2,7 @@ from mpi4py import MPI
 
 import basix.ufl
 import dolfinx.fem.petsc
-import dolfinx.nls.petsc
+
 import numpy as np
 from ufl import (
     SpatialCoordinate,

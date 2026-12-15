@@ -17,9 +17,10 @@ jobs:
     strategy:
       matrix:
         #["firedrake", "dolfinx", "mfem", "julia"]
-        platform: [
-            { runner: "ubuntu-24.04", platform: amd64 },
-            { runner: "ubuntu-24.04-arm", platform: arm64 }
+        platform:
+          [
+            { runner: "ubuntu-26.04", platform: amd64 },
+            { runner: "ubuntu-26.04-arm", platform: arm64 },
           ]
     runs-on: ${{ matrix.platform.runner }}
     permissions:
@@ -28,21 +29,21 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Log in to the Container registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           # images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-${{ matrix.backend }}
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -54,20 +55,28 @@ jobs:
         run: echo "image=${FULL_TAG%%:*}" >> $GITHUB_OUTPUT
 
       - name: Build and push Docker image
-        id: build
-        uses: docker/build-push-action@v6
+        id: bake
+        uses: docker/bake-action@v7
         with:
-          context: .
-          # file: docker/Dockerfile.${{ matrix.backend }}
-          file: docker/Dockerfile
-          platforms: linux/${{ matrix.platform.platform }}
-          labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,"name=${{ steps.split.outputs.image }}",push-by-digest=true,name-canonical=true,push=true
+          source: .
+          files: |
+            ./docker-bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
+          targets: full
+          # Hosted runners have 4 vCPUs/16 GB, and the backends are built in parallel.
+          # CACHE_REF: registry cache per platform (and per target, see docker-bake.hcl)
+          vars: |
+            BUILD_NP=2
+            CACHE_REF=${{ steps.split.outputs.image }}:buildcache-${{ matrix.platform.platform }}
+          set: |
+            *.platform=linux/${{ matrix.platform.platform }}
+            full.tags=
+            full.output=type=image,"name=${{ steps.split.outputs.image }}",push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
         run: |
           mkdir -p ${{ runner.temp }}/digests
-          digest="${{ steps.build.outputs.digest }}"
+          digest="${{ fromJSON(steps.bake.outputs.metadata).full['containerimage.digest'] }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
       - name: Upload digest
@@ -103,7 +112,7 @@ jobs:
           merge-multiple: true
 
       - name: Log in to the Container registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -111,7 +120,7 @@ jobs:
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           # images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-${{ matrix.backend }}
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}

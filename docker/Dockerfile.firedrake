@@ -1,70 +1,53 @@
-FROM ubuntu:24.04 AS tmp
+# syntax=docker/dockerfile:1
+# Firedrake (with its own PETSc) in the virtual environment /firedrake-env.
+# Build with `docker buildx bake firedrake` (the `base` context is provided by bake).
+FROM base AS firedrake-petsc-env
+ARG TARGETPLATFORM
+# Number of parallel build jobs (set through docker-bake.hcl / BUILD_NP)
+ARG BUILD_NP=4
+ENV CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_NP}
 
-# Install build requirements
-RUN export DEBIAN_FRONTEND=noninteractive && \
-    apt-get update && \
-    apt-get install -y bison build-essential cmake flex git ninja-build pkg-config libfftw3-dev libfftw3-mpi-dev libhwloc-dev liblapack-dev python3-dev wget \
-    python3-pip \
-    python3-venv \
-    gfortran \
-    g++ \
-    libopenblas-dev
-
-
-FROM tmp AS mpi
-ARG OPENMPI_SERIES=5.0
-ARG OPENMPI_PATCH=6
-RUN wget https://download.open-mpi.org/release/open-mpi/v${OPENMPI_SERIES}/openmpi-${OPENMPI_SERIES}.${OPENMPI_PATCH}.tar.gz && \
-    tar xfz openmpi-${OPENMPI_SERIES}.${OPENMPI_PATCH}.tar.gz  && \
-    cd openmpi-${OPENMPI_SERIES}.${OPENMPI_PATCH} && \
-    ./configure  && \
-    make -j${BUILD_NP} install; \
-    ldconfig && \
-    rm -rf /tmp/*
-
-FROM mpi AS hdf5
-ARG HDF5_VERSION=1.14.5
-RUN wget -nc --quiet https://github.com/HDFGroup/hdf5/archive/refs/tags/hdf5_${HDF5_VERSION}.tar.gz && \
-    tar xfz hdf5_${HDF5_VERSION}.tar.gz && \
-    cmake -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release -DHDF5_ENABLE_PARALLEL=on -DHDF5_ENABLE_Z_LIB_SUPPORT=on -B build-dir -S hdf5-hdf5_${HDF5_VERSION} && \
-    cmake --build build-dir && \
-    cmake --install build-dir && \
-    rm -rf /tmp/*
-
-
-FROM hdf5 AS intermediate
-
-ARG FIREDRAKE_BRANCH="2025.10.1"
+ENV PYTHONPATH=""
+ENV HDF5_DIR="/opt/hdf5"
+ENV HDF5_MPI="ON"
+ARG FIREDRAKE_BRANCH="2026.10.0"
 # Setup firedrake virtual env
 ENV FIREDRAKE_PYTHON=/firedrake-env
 RUN python3 -m venv ${FIREDRAKE_PYTHON}
 WORKDIR ${FIREDRAKE_PYTHON}
 
-# Clone firedrake
 RUN git clone --branch ${FIREDRAKE_BRANCH} --single-branch https://github.com/firedrakeproject/firedrake.git
 
 # Build recipe from firedrake website
 ENV PATH=${FIREDRAKE_PYTHON}/bin:$PATH
 
-RUN export DEBIAN_FRONTEND=noninteractive && \
-    apt-get install -y liblapack-dev
 # Install firedrake-dependent PETSc
 RUN git clone --branch $(python3 ./firedrake/scripts/firedrake-configure --show-petsc-version) https://gitlab.com/petsc/petsc.git
 WORKDIR ${FIREDRAKE_PYTHON}/petsc
 ENV PETSC_DIR=${FIREDRAKE_PYTHON}/petsc
 ENV PETSC_ARCH=arch-firedrake-default
-RUN export DEBIAN_FRONTEND=noninteractive && \
-    apt-get install -y autoconf libtool flex bison libhwloc-dev
-ENV HDF5_DIR="/usr/local"
-ENV HDF5_MPI="ON"
 RUN ./configure  --with-c2html=0 --with-debugging=0 --with-fortran-bindings=0 --with-shared-libraries=1 \
     --with-strict-petscerrorcode --COPTFLAGS=-O3 -march=native -mtune=native --CXXOPTFLAGS=-O3 -march=native -mtune=native --FOPTFLAGS=-O3 -march=native \
-    -mtune=native --with-bison --with-fftw --with-hdf5-lib=${HDF5_DIR}/lib/libhdf5.a --with-hdf5-include="${HDF5_DIR}/include" --with-hwloc --download-metis --download-mumps \
-    --download-netcdf --download-pnetcdf --download-ptscotch --download-scalapack --download-suitesparse --download-superlu_dist --with-zlib --download-hypre
+    -mtune=native --with-bison --with-fftw --with-hdf5-dir=${HDF5_DIR} --with-hwloc --download-metis --download-mumps \
+    --download-netcdf --download-pnetcdf --download-ptscotch --download-scalapack --download-suitesparse --download-superlu_dist --with-zlib --download-hypre --with-make-np=${BUILD_NP}
 RUN make PETSC_ARCH=${PETSC_ARCH} -j${BUILD_NP} all
 
+FROM firedrake-petsc-env AS firedrake-env
 
 # INSTALL Firedrake
 WORKDIR ${FIREDRAKE_PYTHON}/firedrake
-RUN python3 -m pip install --no-cache-dir mpi4py petsc4py matplotlib -v
-RUN python3 -m pip install --no-binary h5py . -v
+# Build with the MPI compiler wrappers (as in Firedrake's install instructions): the MPI
+# headers of dev-env (OpenMPI from apt) are not in the default include path, and h5py
+# is built against the parallel HDF5 (HDF5_MPI=ON).
+RUN CC=mpicc CXX=mpicxx python3 -m pip install --no-cache-dir mpi4py petsc4py matplotlib -v
+RUN CC=mpicc CXX=mpicxx python3 -m pip install --no-binary h5py . -v
+# Install ngs-petsc and vtk on amd, only vtk on arm
+RUN if [ "$TARGETPLATFORM" = "linux/arm64" ]; \
+    then python3 -m pip install --no-cache-dir vtk; \
+    elif [ "$TARGETPLATFORM" = "linux/amd64" ]; \
+    then python3 -m pip install ngspetsc netgen-mesher vtk ; \
+    else echo "Unknown TARGETPLATFORM: ${TARGETPLATFORM}, it should be either 'linux/amd64' or 'linux/arm64'"; \
+    fi
+
+
+WORKDIR /root

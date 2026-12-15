@@ -1,8 +1,10 @@
-FROM julia:1.12.1
+# syntax=docker/dockerfile:1
+# Julia (through juliaup) with the packages used in the examples.
+# Build with `docker buildx bake julia` (the `base` context is provided by bake).
+FROM base AS julia
 
+RUN curl -fsSL https://install.julialang.org | sh -s -- --yes
+ENV PATH=/root/.juliaup/bin:$PATH
 RUN julia -e 'using Pkg; Pkg.add(["ClassicalOrthogonalPolynomials", "MultivariateOrthogonalPolynomials", "Plots", "LaTeXStrings", "IterativeSolvers", "LinearMaps", "MatrixFactorizations", "Gridap", "LineSearches"])'
 
-WORKDIR /root/examples
-ADD . .
-
-ENTRYPOINT [ "/bin/bash" ]
+WORKDIR /root
