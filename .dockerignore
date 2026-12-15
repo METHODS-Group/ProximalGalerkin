@@ -9,3 +9,5 @@ ALIVE.d
 results
 output
 docker
+!docker/dolfinx-mode
+!docker/firedrake-mode
