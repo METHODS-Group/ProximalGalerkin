@@ -34,6 +34,37 @@ docker container start -i proximal-examples
 
 Within this installation you find all examples under `/root/LVPP`.
 
+### Building the images locally
+
+The images are defined by one Dockerfile per backend in [docker/](./docker/) (`Dockerfile.dolfinx`, `Dockerfile.firedrake`, `Dockerfile.mfem`, `Dockerfile.julia`, all built on top of `Dockerfile.base`),
+and [docker/Dockerfile](./docker/Dockerfile), which combines them into the single image described above.
+How they fit together is described in [docker-bake.hcl](./docker-bake.hcl), and they are built with [docker buildx bake](https://docs.docker.com/build/bake/) from the root of this repository:
+
+```bash
+docker buildx bake --load              # full image with all backends, tagged proximalgalerkin:latest
+docker buildx bake --load mfem         # a single backend: dolfinx, firedrake, mfem or julia (tagged proximalgalerkin:<backend>)
+docker buildx bake --load all          # every backend image and the full image
+```
+
+The backends are independent, so bake builds them in parallel, and changing one backend does not rebuild the others.
+
+By default, every compilation step (GALAHAD, MUMPS, Ipopt, DOLFINx, PETSc, hypre, MFEM, ...) uses 4 parallel jobs.
+To use a different number of processes, set the `BUILD_NP` variable, for instance
+
+```bash
+BUILD_NP=8 docker buildx bake --load
+```
+
+As the backends (and independent stages within them) are built at the same time, the total number of processes can reach (number of concurrent build steps) × `BUILD_NP`.
+Compiling DOLFINx (in particular its Python bindings) and PETSc can use several GB of memory per process.
+On a machine with limited memory, lower `BUILD_NP` and limit how many build steps BuildKit runs at the same time with a dedicated builder:
+
+```bash
+printf '[worker.oci]\n  max-parallelism = 1\n' > buildkitd.toml
+docker buildx create --name proximal-builder --config buildkitd.toml
+BUILD_NP=2 docker buildx bake --builder proximal-builder --load
+```
+
 ### MFEM
 
 When wanting to run [MFEM](https://mfem.org/)-examples, one has to navigate to

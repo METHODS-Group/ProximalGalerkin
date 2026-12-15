@@ -27,19 +27,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Run Finite Difference
+      - name: Run 01_obstacle_problem (finite difference)
         working-directory: ./examples/01_obstacle_problem
         run: julia obstacle_finite_difference.jl
 
-      - name: Run Spectral method
+      - name: Run 01_obstacle_problem (spectral)
         working-directory: ./examples/01_obstacle_problem
         run: julia obstacle_spectral.jl
 
-      - name: Run thermoform
+      - name: Run 05_obstacle_type_qvi (thermoforming)
         working-directory: ./examples/05_obstacle_type_qvi
         run: julia thermoforming_gridap.jl
 
-      - name: Run comparison scripts
+      - name: Run 05_obstacle_type_qvi (solver comparison)
         working-directory: ./examples/05_obstacle_type_qvi/solver_comparison
         run: |
           julia thermoforming_moreau_yosida.jl

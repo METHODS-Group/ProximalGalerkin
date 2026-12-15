@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+# Common base for all component images (see docker-bake.hcl).
+# Everything that is installed with apt and needed at runtime by any of the
+# components must be installed here, as the full image only copies the
+# component install directories (COPY --from) and not apt packages.
+FROM ghcr.io/fenics/dolfinx/dev-env:v0.12.0 AS base
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV OMPI_ALLOW_RUN_AS_ROOT=1
+ENV OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
+ENV LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH}
+
+# Packages missing from dev-env:v0.12.0 (which already ships autoconf, cmake,
+# gcc/g++/gfortran, git, libhwloc-dev, liblapack-dev, make, ninja and wget):
+# - bison, flex, libtool, libfftw3(-mpi)-dev: Firedrake's PETSc build
+# - curl: juliaup installer
+# - libgl1-mesa-dev, mesa-utils: pyvista
+RUN apt-get -qq update && \
+    apt-get -y install bison curl flex libfftw3-dev libfftw3-mpi-dev libgl1-mesa-dev libtool mesa-utils && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+# dev-env:v0.12.0 uses the (OpenMPI) HDF5 from apt, whose install prefix depends on
+# the architecture. Expose it under a fixed path for PETSc/h5py (Firedrake).
+RUN ln -s /usr/lib/$(gcc -dumpmachine)/hdf5/openmpi /opt/hdf5

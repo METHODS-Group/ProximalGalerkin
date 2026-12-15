@@ -1,29 +1,38 @@
-FROM ghcr.io/fenics/dolfinx/dev-env:v0.10.0-openmpi AS optimization
-ARG TARGETPLATFORM
+# syntax=docker/dockerfile:1
+# DOLFINx (real + complex) with GALAHAD, Ipopt and cyipopt.
+# Build with `docker buildx bake dolfinx` (the `base` context is provided by bake).
+#
+# The optimization libraries (stages galahad -> optimization) and DOLFINx
+# (stage dolfinx-build) are built independently from `base`, so that they are
+# built in parallel and a version change in one does not rebuild the other.
+# They are combined in the final stage `dolfinx`.
+# Each version ARG is declared right before it is first used: a changed ARG
+# invalidates the cache of every RUN that follows its declaration.
 
-ENV OMPI_ALLOW_RUN_AS_ROOT=1
-ENV OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
+########################################
+# Optimization libraries: GALAHAD, MUMPS, Ipopt, cyipopt
+########################################
+FROM base AS galahad
+ARG TARGETPLATFORM
+# Number of parallel build jobs (set through docker-bake.hcl / BUILD_NP)
+ARG BUILD_NP=4
+ENV CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_NP}
 
 WORKDIR /galahad
 RUN python3 -m pip install meson
 
-ARG GALAHAD_VERSION=v5.2.0
-RUN git clone --branch=${GALAHAD_VERSION} --single-branch https://github.com/ralna/GALAHAD.git
+ARG GALAHAD_VERSION=v5.5.5
+RUN git clone --single-branch --branch=${GALAHAD_VERSION} https://github.com/ralna/GALAHAD.git
 ENV MESON_DIR=build-dir-galahad
 WORKDIR /galahad/GALAHAD
 RUN meson setup ${MESON_DIR} -Dpythoniface=true -Dpython.install_env=auto && \
-    meson compile -C ${MESON_DIR} && \
+    meson compile -j ${BUILD_NP} -C ${MESON_DIR} && \
     meson install -C ${MESON_DIR} && \
     meson test -C ${MESON_DIR} --suite=Python
 
-ENV LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH}
-ARG IPOPT_VERSION=3.14.19
-ENV DEBIAN_FRONTEND=noninteractive
-
-# Pull MUMPS 
+# Pull MUMPS
 WORKDIR /ipopt
 RUN git clone https://github.com/coin-or-tools/ThirdParty-Mumps --single-branch --branch stable/3.0
-
 
 # Build MUMPS for correct architecture
 WORKDIR /ipopt/ThirdParty-Mumps
@@ -34,13 +43,14 @@ RUN if [ "$TARGETPLATFORM" = "linux/arm64" ]; \
     then ./configure --build=amd64-unknown-linux-gnu --with-lapack-lflags="-llapack -lblas" --prefix="/usr/local"  ; \
     else echo "Unknown TARGETPLATFORM: ${TARGETPLATFORM}, it should be either 'linux/amd64' or 'linux/arm64'"; \
     fi
-RUN make && \
+RUN make -j${BUILD_NP} && \
     make install
 
-
+FROM galahad AS optimization
 WORKDIR /ipopt
 
-# Pull IPOPT 
+# Pull IPOPT
+ARG IPOPT_VERSION=3.14.20
 RUN git clone https://github.com/coin-or/Ipopt --single-branch --branch releases/${IPOPT_VERSION}
 
 # Build Ipopt for correct architecture
@@ -50,54 +60,48 @@ RUN if [ "$TARGETPLATFORM" = "linux/arm64" ]; \
     then ./Ipopt/configure --build=amd64-unknown-linux-gnu --with-lapack-lflags="-llapack -lblas" --prefix="/usr/local" --enable-debug --enable-shared --with-mumps-cflags="-I/usr/local/include/coin-or/mumps" --with-mumps-lflags="-L/usr/local/lib -lcoinmumps" ; \
     else echo "Unknown TARGETPLATFORM: ${TARGETPLATFORM}, it should be either 'linux/amd64' or 'linux/arm64'"; \
     fi
-RUN make install
+RUN make -j${BUILD_NP} install
 
-
-# Build pyipopt
-ARG CYIPOPT_VERSION=1.6.1
+# Build cyipopt
+ARG CYIPOPT_VERSION=1.8.0
 RUN python3 -m pip install --no-cache git+https://github.com/mechmotum/cyipopt.git@v${CYIPOPT_VERSION}
 
-ARG PYVISTA_VERSION=0.46.3
-ARG DOLFINX_VERSION=v0.10.0.post1
-ARG BASIX_VERSION=v0.10.0
-ARG UFL_VERSION=2025.2.0
-ARG FFCX_VERSION=v0.10.0
+########################################
+# DOLFINx in 32-bit real and complex modes
+# (follows dolfinx/docker/Dockerfile.end-user of the corresponding release)
+########################################
+FROM base AS dolfinx-build
+# Number of parallel build jobs (set through docker-bake.hcl / BUILD_NP)
+ARG BUILD_NP=4
+ENV CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_NP}
+# CMake build type for DOLFINx C++ build. See CMake documentation.
+ARG DOLFINX_CMAKE_BUILD_TYPE="Release"
 
-FROM optimization AS dolfinx-onbuild
-LABEL description="DOLFINx in 32-bit real and complex modes (onbuild)"
+WORKDIR /src
+ARG DOLFINX_VERSION=v0.12.0
+ARG BASIX_VERSION=v0.12.0
+ARG UFL_VERSION=2026.3.0
+ARG FFCX_VERSION=v0.12.0
+RUN git clone --branch=${DOLFINX_VERSION} --single-branch https://github.com/fenics/dolfinx.git && \
+    git clone --branch=${FFCX_VERSION} --single-branch https://github.com/fenics/ffcx.git && \
+    git clone --branch=${BASIX_VERSION} --single-branch https://github.com/fenics/basix.git && \
+    git clone --branch=${UFL_VERSION} --single-branch https://github.com/fenics/ufl.git
 
-ONBUILD WORKDIR /src
-
-ONBUILD RUN git clone --branch=${DOLFINX_VERSION} --single-branch https://github.com/fenics/dolfinx.git
-ONBUILD RUN git clone --branch=${FFCX_VERSION} --single-branch https://github.com/fenics/ffcx.git
-ONBUILD RUN git clone --branch=${BASIX_VERSION} --single-branch https://github.com/fenics/basix.git
-ONBUILD RUN git clone --branch=${UFL_VERSION} --single-branch https://github.com/fenics/ufl.git
-
-
-ONBUILD RUN cp ./dolfinx/docker/dolfinx-real-mode /usr/local/bin/dolfinx-real-mode
-ONBUILD RUN cp ./dolfinx/docker/dolfinx-complex-mode /usr/local/bin/dolfinx-complex-mode
-ONBUILD RUN chmod +x /usr/local/bin/dolfinx-*-mode
-
+RUN cp ./dolfinx/docker/dolfinx-real-mode ./dolfinx/docker/dolfinx-complex-mode /usr/local/bin/ && \
+    chmod +x /usr/local/bin/dolfinx-*-mode
 
 # These files are empty by default, i.e. they do nothing.
 # The user can set them at build time if they wish.
-ONBUILD RUN mkdir -p /root/.config/dolfinx /root/.config/ffcx
-ONBUILD RUN cp dolfinx/docker/dolfinx_jit_options.json /root/.config/dolfinx/dolfinx_jit_options.json
-ONBUILD RUN cp dolfinx/docker/ffcx_options.json /root/.config/ffcx/ffcx_options.json
+RUN mkdir -p /root/.config/dolfinx /root/.config/ffcx && \
+    cp dolfinx/docker/dolfinx_jit_options.json /root/.config/dolfinx/dolfinx_jit_options.json && \
+    cp dolfinx/docker/ffcx_options.json /root/.config/ffcx/ffcx_options.json
 
-# CMake build type for DOLFINx C++ build. See CMake documentation.
-ONBUILD ARG DOLFINX_CMAKE_BUILD_TYPE="Release"
+# Jupyter Notebook kernel specification for complex build DOLFINx
+RUN mkdir -p /usr/local/share/jupyter/kernels/python3-complex/ && \
+    cp dolfinx/docker/complex-kernel.json /usr/local/share/jupyter/kernels/python3-complex/kernel.json
 
-# Using pip install `.[test]` with --no-dependencies and --no-build-isolation
-# does not install necessary packages, hence install build and optional
-# dependencies manually here.
-ONBUILD RUN pip install --no-cache-dir -r dolfinx/python/build-requirements.txt && \
-    pip install --no-cache-dir pyamg pytest scipy matplotlib numba # test + optional set
-
-# The dolfinx-onbuild container expects to have folders basix/ ufl/
-# ffcx/ and dolfinx/ mounted/shared at /src.
-ONBUILD RUN cd basix && cmake -G Ninja -DCMAKE_BUILD_TYPE=${DOLFINX_CMAKE_BUILD_TYPE} -B build-dir -S ./cpp && \
-    cmake --build build-dir && \
+RUN cd basix && cmake -G Ninja -DCMAKE_BUILD_TYPE=${DOLFINX_CMAKE_BUILD_TYPE} -B build-dir -S ./cpp && \
+    cmake --build build-dir --parallel ${BUILD_NP} && \
     cmake --install build-dir && \
     pip install ./python && \
     cd ../ufl && pip install --no-cache-dir . && \
@@ -106,95 +110,59 @@ ONBUILD RUN cd basix && cmake -G Ninja -DCMAKE_BUILD_TYPE=${DOLFINX_CMAKE_BUILD_
 
 # --no-dependencies necessary as --target does not contain any dependencies e.g.
 # mpi4py - leading to unwanted rebuild.
-ONBUILD RUN cd dolfinx && \
+RUN cd dolfinx && \
     mkdir -p build-real && \
     cd build-real && \
-    PETSC_ARCH=linux-gnu-real64-32 cmake -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local/dolfinx-real -DCMAKE_BUILD_TYPE=${DOLFINX_CMAKE_BUILD_TYPE} ../cpp && \
-    ninja install && \
+    PETSC_ARCH=linux-gnu-real64-32 cmake -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local/dolfinx-real -DCMAKE_BUILD_TYPE=${DOLFINX_CMAKE_BUILD_TYPE} -DDOLFINX_ENABLE_PETSC=ON -DDOLFINX_ENABLE_SLEPC=ON -DDOLFINX_ENABLE_SCOTCH=ON -DDOLFINX_ENABLE_KAHIP=ON -DDOLFINX_ENABLE_ADIOS2=ON ../cpp && \
+    ninja -j${BUILD_NP} install && \
     cd ../python && \
     PETSC_ARCH=linux-gnu-real64-32 pip -v install \
     --config-settings=cmake.build-type="${DOLFINX_CMAKE_BUILD_TYPE}" --config-settings=install.strip=false --no-build-isolation --check-build-dependencies \
-    --target /usr/local/dolfinx-real/lib/python3.12/dist-packages --no-dependencies --no-cache-dir '.' && \
+    --target /usr/local/dolfinx-real/lib/python/dist-packages --no-dependencies --no-cache-dir '.' && \
     git clean -fdx && \
     cd ../ && \
     mkdir -p build-complex && \
     cd build-complex && \
     PETSC_ARCH=linux-gnu-complex128-32 cmake -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local/dolfinx-complex -DCMAKE_BUILD_TYPE=${DOLFINX_CMAKE_BUILD_TYPE} ../cpp && \
-    ninja install && \
+    ninja -j${BUILD_NP} install && \
     . /usr/local/dolfinx-complex/lib/dolfinx/dolfinx.conf && \
     cd ../python && \
     PETSC_ARCH=linux-gnu-complex128-32 pip -v install \
     --config-settings=cmake.build-type="${DOLFINX_CMAKE_BUILD_TYPE}" --config-settings=install.strip=false --no-build-isolation --check-build-dependencies \
-    --target /usr/local/dolfinx-complex/lib/python3.12/dist-packages --no-dependencies --no-cache-dir '.'
+    --target /usr/local/dolfinx-complex/lib/python/dist-packages --no-dependencies --no-cache-dir '.'
+
+########################################
+# Final image: optimization libraries + DOLFINx (+ pyvista/jupyter for convenience)
+########################################
+FROM optimization AS dolfinx
+LABEL description="DOLFINx in 32-bit real and complex modes, with GALAHAD and Ipopt"
+
+# Only the install directories are copied, the sources in /src are left behind.
+# Both stages start from `base`, so the copied directories only add DOLFINx on top
+# of what the optimization stages installed in /usr/local and /dolfinx-env.
+COPY --from=dolfinx-build /usr/local /usr/local
+COPY --from=dolfinx-build /root/.config /root/.config
+COPY --from=dolfinx-build /dolfinx-env /dolfinx-env
 
 # Real by default.
-ONBUILD ENV PKG_CONFIG_PATH=/usr/local/dolfinx-real/lib/pkgconfig:$PKG_CONFIG_PATH \
-    CMAKE_PREFIX_PATH=/usr/local/dolfinx-real/lib/cmake:$CMAKE_PREFIX_PATH \
-    PETSC_ARCH=linux-gnu-real64-32 \
-    PYTHONPATH=/usr/local/dolfinx-real/lib/python3.12/dist-packages:$PYTHONPATH \
-    LD_LIBRARY_PATH=/usr/local/dolfinx-real/lib:$LD_LIBRARY_PATH
-
-ONBUILD WORKDIR /root
-
-########################################
-
-FROM dolfinx-onbuild AS intermediate
-
-
-FROM optimization AS dolfinx
-LABEL description="DOLFINx in 32-bit real and complex modes"
-
-########################################
-
-
-COPY --from=intermediate /usr/local /usr/local
-COPY --from=intermediate /root/.config /root/.config
-COPY --from=intermediate /dolfinx-env /dolfinx-env
-COPY --from=intermediate /src /src
-
-
 ENV PKG_CONFIG_PATH=/usr/local/dolfinx-real/lib/pkgconfig:$PKG_CONFIG_PATH \
     CMAKE_PREFIX_PATH=/usr/local/dolfinx-real/lib/cmake:$CMAKE_PREFIX_PATH \
     PETSC_ARCH=linux-gnu-real64-32 \
-    PYTHONPATH=/usr/local/dolfinx-real/lib/python3.12/dist-packages:$PYTHONPATH \
+    PYTHONPATH=/usr/local/dolfinx-real/lib/python/dist-packages:$PYTHONPATH \
     LD_LIBRARY_PATH=/usr/local/dolfinx-real/lib:$LD_LIBRARY_PATH
-
 
 WORKDIR /root
 
 RUN pip install --no-cache-dir jupyter jupyterlab
 
-# pyvista dependencies from apt
-RUN apt-get -qq update && \
-    apt-get -y install libgl1-mesa-dev mesa-utils && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-
-# Install pyvista from PyPI. pyvisa depends on (py)vtk), but vtk wheels are not
-# available on pypi for linux/arm64, so we use a custom build wheel.
+# Install pyvista from PyPI (apt dependencies libgl1-mesa-dev and mesa-utils
+# are installed in Dockerfile.base).
 # matplotlib improves plotting quality with better color maps and
 # properly rendering colorbars.
-# trame is the preferred backend for pyvista.
-RUN dpkgArch="$(dpkg --print-architecture)"; \
-    pip install matplotlib; \
-    pip install --no-cache-dir pyvista[jupyter]==${PYVISTA_VERSION} && \
-    pip cache purge
-
-# Jupyter Notebook kernel specification for complex build DOLFINx
-RUN mkdir -p /usr/local/share/jupyter/kernels/python3-complex/
-RUN cp /src/dolfinx/docker/complex-kernel.json /usr/local/share/jupyter/kernels/python3-complex/kernel.json
-
-# Add scifem
-RUN python3 -m pip install scifem
-
-# Copy over examples and source code
-ADD . /root/src/
-WORKDIR /root/src/
-RUN python3 -m pip install -e .[examples]
+ARG PYVISTA_VERSION=0.49.3
+RUN pip install --no-cache-dir matplotlib pyvista[jupyter]==${PYVISTA_VERSION}
 
 EXPOSE 8888/tcp
-ENV SHELL /bin/bash
+ENV SHELL=/bin/bash
 
 WORKDIR /root
-
-RUN python3 -m pip install scifem scipy

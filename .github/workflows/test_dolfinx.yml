@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 -m pip install -e .[obstacle,signorini,eikonal,monge_ampere] --no-build-isolation
 
-      - name: Run example 2
+      - name: Run 02_signorini
         working-directory: ./examples/02_signorini
         run: |
           python3 generate_mesh.py
@@ -40,44 +40,44 @@ jobs:
           python3 signorini_dolfinx.py --disp=-0.15 --alpha_0=0.005   --output=med_disp file --filename=meshes/half_sphere.xdmf
           python3 signorini_dolfinx.py --disp=-0.2 --alpha_0=0.005   --output=large_disp file --filename=meshes/half_sphere.xdmf
 
-      - name: Run example 3
+      - name: Run 03_fracture
         if: (steps.install.conclusion == 'success') && (matrix.platform == 'ubuntu-24.04')
         working-directory: ./examples/03_fracture
         run: |
           python3 -m pip install -e ../../[fracture]
           python3 fracture_dolfinx.py --Tmin=0 --Tmax=2 --num-load-steps=10 --write-frequency=9
 
-      - name: Run example 4
+      - name: Run 04_multiphase
         if: steps.install.conclusion == 'success'
         working-directory: ./examples/04_multiphase
         run: |
           python3 multiphase_dolfinx.py -N 30 -M 30 --dt 1e-4 --T 1e-3 --write_frequency=25
 
-      - name: Run example 5
+      - name: Run 05_obstacle_type_qvi
         if: steps.install.conclusion == 'success'
         working-directory: ./examples/05_obstacle_type_qvi
         run: |
           python3 thermoforming_dolfinx.py
 
-      - name: Run example 6
+      - name: Run 06_gradient_constraints
         if: steps.install.conclusion == 'success'
         working-directory: ./examples/06_gradient_constraints
         run: |
           python3 gradient_constraint_dolfinx.py
 
-      - name: Run example 7
+      - name: Run 07_eigenvalue_constraints
         if: steps.install.conclusion == 'success'
         working-directory: ./examples/07_eigenvalue_constraints
         run: |
           python3 eigenvalue_constraints_dolfinx.py
 
-      - name: Run example 8
+      - name: Run 08_intersecting_constraints
         if: steps.install.conclusion == 'success'
         working-directory: ./examples/08_intersecting_constraints
         run: |
           python3 intersecting_constraints_dolfinx.py
 
-      - name: Run example 9
+      - name: Run 10_monge_ampere
         if: steps.install.conclusion == 'success'
         working-directory: ./examples/10_monge_ampere
         run: |
@@ -100,7 +100,7 @@ jobs:
         run: |
           python3 -m pip install -e .[obstacle] --no-build-isolation
 
-      - name: Run example 1
+      - name: Run 01_obstacle_problem
         working-directory: ./examples/01_obstacle_problem
         run: |
           python3 generate_mesh_gmsh.py
@@ -122,7 +122,7 @@ jobs:
         run: |
           python3 -m pip install -e .[eikonal]
 
-      - name: Run example 9
+      - name: Run 09_eikonal
         working-directory: ./examples/09_eikonal
         run: |
           python3 eikonal_dolfinx.py --mesh-dir=/root/LVPP/mfem/examples/mobius-strip.mesh
