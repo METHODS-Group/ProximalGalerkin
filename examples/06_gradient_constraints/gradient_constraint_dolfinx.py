@@ -10,7 +10,6 @@ import dolfinx
 import numpy as np
 import ufl
 from dolfinx.fem.petsc import LinearProblem, NonlinearProblem
-from dolfinx.nls.petsc import NewtonSolver
 
 AlphaScheme = Literal["constant", "linear", "doubling"]
 

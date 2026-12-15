@@ -8,3 +8,4 @@ ALIVE.d
 .ruff_cache
 results
 output
+docker
