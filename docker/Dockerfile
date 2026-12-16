@@ -39,7 +39,7 @@ ENV PATH=/dolfinx-env/bin:$PATH
 RUN if [ "$TARGETPLATFORM" = "linux/arm64" ]; \
     then python3 -m pip install -e .[obstacle,signorini,eikonal,monge_ampere] --no-build-isolation; \
     elif [ "$TARGETPLATFORM" = "linux/amd64" ]; \
-    then python3 -m pip install -e .[examples]  ; \
+    then python3 -m pip install -e .[examples] --no-build-isolation  ; \
     else echo "Unknown TARGETPLATFORM: ${TARGETPLATFORM}, it should be either 'linux/amd64' or 'linux/arm64'"; \
     fi
 ENV OMP_NUM_THREADS=1
